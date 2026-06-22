@@ -1,0 +1,46 @@
+# IPTV Player
+
+A browser-based IPTV player. Paste an M3U playlist URL to browse and stream Live TV.
+
+## Prerequisites
+
+- [Node.js 20+](https://nodejs.org/)
+- [pnpm](https://pnpm.io/) — `npm install -g pnpm`
+
+## First-time setup
+
+```bash
+pnpm install
+```
+
+## Running locally
+
+Open **two terminals** from the project root.
+
+**Terminal 1 — Backend (port 3001)**
+```bash
+cd apps/server
+npx tsx src/app.ts
+```
+
+**Terminal 2 — Frontend (port 3000)**
+```bash
+cd apps/web
+npx vite
+```
+
+Open [http://localhost:3000](http://localhost:3000).
+
+On first launch you'll be taken to the Setup page — paste an M3U playlist URL and click **Add Playlist**. Channels load within a few seconds depending on playlist size.
+
+## Stopping the app
+
+`Ctrl+C` in each terminal.
+
+## If port 3001 is already in use
+
+```powershell
+# Find and kill the process holding the port
+$proc = (Get-NetTCPConnection -LocalPort 3001).OwningProcess | Select-Object -First 1
+Stop-Process -Id $proc -Force
+```
