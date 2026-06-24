@@ -15,8 +15,36 @@ export function getDb(): Database.Database {
   return db
 }
 
+function columnExists(db: Database.Database, table: string, column: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+  return cols.some((c) => c.name === column)
+}
+
+function addColumnIfMissing(db: Database.Database, table: string, columnDef: string) {
+  const columnName = columnDef.trim().split(/\s+/)[0]
+  if (!columnExists(db, table, columnName)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${columnDef}`)
+  }
+}
+
 function migrate(db: Database.Database) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS profiles (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      label       TEXT,
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+
+    CREATE TABLE IF NOT EXISTS device_tokens (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id    INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      token_hash    TEXT NOT NULL UNIQUE,
+      created_at    INTEGER DEFAULT (unixepoch()),
+      last_seen_at  INTEGER
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_device_tokens_profile ON device_tokens(profile_id);
+
     CREATE TABLE IF NOT EXISTS sources (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       name        TEXT NOT NULL,
@@ -76,25 +104,49 @@ function migrate(db: Database.Database) {
       duration    INTEGER
     );
 
-    CREATE TABLE IF NOT EXISTS favorites (
-      id          INTEGER PRIMARY KEY AUTOINCREMENT,
-      item_type   TEXT NOT NULL CHECK(item_type IN ('channel','vod','series')),
-      item_id     INTEGER NOT NULL,
-      added_at    INTEGER DEFAULT (unixepoch()),
-      UNIQUE(item_type, item_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS watch_history (
-      id          INTEGER PRIMARY KEY AUTOINCREMENT,
-      item_type   TEXT NOT NULL,
-      item_id     INTEGER NOT NULL,
-      position    INTEGER DEFAULT 0,
-      watched_at  INTEGER DEFAULT (unixepoch())
-    );
-
     CREATE INDEX IF NOT EXISTS idx_channels_source ON channels(source_id);
     CREATE INDEX IF NOT EXISTS idx_channels_group  ON channels(group_title);
     CREATE INDEX IF NOT EXISTS idx_vod_source      ON vod(source_id);
     CREATE INDEX IF NOT EXISTS idx_series_source   ON series(source_id);
   `)
+
+  // One-time reshape: favorites/watch_history were unused (no routes, no frontend),
+  // so this recreates them in their Phase 2.5 final shape rather than migrating data.
+  // Guarded on profile_id's absence so it only ever runs once per database.
+  if (!columnExists(db, 'favorites', 'profile_id')) {
+    db.exec(`
+      DROP TABLE IF EXISTS favorites;
+      CREATE TABLE favorites (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        profile_id  INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        item_type   TEXT NOT NULL CHECK(item_type IN ('channel','vod','series')),
+        item_id     INTEGER NOT NULL,
+        added_at    INTEGER DEFAULT (unixepoch()),
+        UNIQUE(profile_id, item_type, item_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_favorites_profile ON favorites(profile_id);
+    `)
+  }
+
+  if (!columnExists(db, 'watch_history', 'profile_id')) {
+    db.exec(`
+      DROP TABLE IF EXISTS watch_history;
+      CREATE TABLE watch_history (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        profile_id  INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        item_type   TEXT NOT NULL CHECK(item_type IN ('vod','episode')),
+        item_id     INTEGER NOT NULL,
+        position    INTEGER DEFAULT 0,
+        duration    INTEGER,
+        watched_at  INTEGER DEFAULT (unixepoch()),
+        UNIQUE(profile_id, item_type, item_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_watch_history_profile ON watch_history(profile_id);
+    `)
+  }
+
+  addColumnIfMissing(db, 'sources', 'profile_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE')
+  addColumnIfMissing(db, 'sources', 'credential_hash TEXT')
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_credential_hash ON sources(credential_hash)')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_sources_profile ON sources(profile_id)')
 }

@@ -1,12 +1,11 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
-import { useEffect, useState } from 'react'
 import TopBar from './components/layout/TopBar'
 import Sidebar from './components/layout/Sidebar'
 import { useUiStore } from './store/uiStore'
 import SetupPage from './pages/SetupPage'
 import LivePage from './pages/LivePage'
 import SettingsPage from './pages/SettingsPage'
-import client from './api/client'
+import { getToken } from './api/deviceToken'
 
 function Layout({ children }: { children: React.ReactNode }) {
   const sidebarOpen = useUiStore((s) => s.sidebarOpen)
@@ -23,17 +22,7 @@ function Layout({ children }: { children: React.ReactNode }) {
 }
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const [hasSource, setHasSource] = useState<boolean | null>(null)
-
-  useEffect(() => {
-    client
-      .get('/sources')
-      .then((r) => setHasSource(r.data.length > 0))
-      .catch(() => setHasSource(false))
-  }, [])
-
-  if (hasSource === null) return null
-  if (!hasSource) return <Navigate to="/setup" replace />
+  if (getToken() === null) return <Navigate to="/setup" replace />
   return <>{children}</>
 }
 

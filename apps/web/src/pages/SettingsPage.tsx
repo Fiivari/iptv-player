@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Trash2, RefreshCw, Plus } from 'lucide-react'
+import { Trash2, RefreshCw, Plus, LogOut } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import client from '../api/client'
 import type { Source } from '../types/iptv'
 import LoadingSpinner from '../components/shared/LoadingSpinner'
 import { usePlayerStore } from '../store/playerStore'
 import { usePlaylistStore } from '../store/playlistStore'
+import { useAuthStore } from '../store/authStore'
 
 export default function SettingsPage() {
   const navigate = useNavigate()
@@ -14,6 +15,7 @@ export default function SettingsPage() {
   const [syncing, setSyncing] = useState<number | null>(null)
   const clearCurrentChannel = usePlayerStore((s) => s.clearCurrentChannel)
   const { setChannels, setGroups } = usePlaylistStore()
+  const clearToken = useAuthStore((s) => s.clearToken)
 
   useEffect(() => {
     client.get<Source[]>('/sources').then((r) => {
@@ -46,17 +48,31 @@ export default function SettingsPage() {
     }
   }
 
+  function handleSwitchAccount() {
+    clearToken()
+    navigate('/setup')
+  }
+
   return (
     <div className="p-8 max-w-2xl">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-xl font-semibold">Settings</h1>
-        <button
-          onClick={() => navigate('/setup')}
-          className="flex items-center gap-2 bg-accent hover:bg-accent-hover text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors"
-        >
-          <Plus size={16} />
-          Add Source
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => navigate('/setup')}
+            className="flex items-center gap-2 bg-accent hover:bg-accent-hover text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors"
+          >
+            <Plus size={16} />
+            Add Source
+          </button>
+          <button
+            onClick={handleSwitchAccount}
+            className="flex items-center gap-2 bg-bg-surface border border-border hover:border-red-400/50 hover:text-red-400 text-sm font-medium px-4 py-2 rounded-lg transition-colors"
+          >
+            <LogOut size={16} />
+            Switch account
+          </button>
+        </div>
       </div>
 
       <section>
@@ -74,7 +90,7 @@ export default function SettingsPage() {
               >
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate">{src.name}</p>
-                  <p className="text-xs text-muted truncate">{src.m3u_url}</p>
+                  <p className="text-xs text-muted truncate uppercase">{src.type}</p>
                   {src.last_synced && (
                     <p className="text-xs text-muted mt-0.5">
                       Synced {new Date(src.last_synced * 1000).toLocaleString()}

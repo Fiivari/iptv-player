@@ -4,6 +4,7 @@ import { getDb } from './db/schema'
 import playlistRouter from './routes/playlist'
 import channelsRouter from './routes/channels'
 import proxyRouter from './routes/proxy'
+import { attachProfileIfPresent } from './middleware/identity'
 
 // Keep the server alive — log crashes instead of exiting
 process.on('uncaughtException', (err) => {
@@ -16,8 +17,9 @@ process.on('unhandledRejection', (reason) => {
 const app = express()
 const PORT = Number(process.env.PORT ?? 3001)
 
-app.use(cors({ origin: 'http://localhost:3000' }))
+app.use(cors({ origin: 'http://localhost:3000', allowedHeaders: ['Content-Type', 'Authorization'] }))
 app.use(express.json())
+app.use(attachProfileIfPresent)
 
 getDb()
 

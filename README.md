@@ -33,6 +33,14 @@ Open [http://localhost:3000](http://localhost:3000).
 
 On first launch you'll be taken to the Setup page — paste an M3U playlist URL and click **Add Playlist**. Channels load within a few seconds depending on playlist size.
 
+## Functional URL for testing
+
+`https://iptv-org.github.io/iptv/index.m3u`
+
+## Fake URL for testing
+
+`http://example.com/playlist.m3u`
+
 ## Stopping the app
 
 `Ctrl+C` in each terminal.

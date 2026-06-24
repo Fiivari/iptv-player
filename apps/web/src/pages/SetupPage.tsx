@@ -1,8 +1,16 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import axios from 'axios'
 import { Tv, Link, Loader2 } from 'lucide-react'
 import client from '../api/client'
 import ErrorMessage from '../components/shared/ErrorMessage'
+import { useAuthStore } from '../store/authStore'
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  return axios.isAxiosError(err) && typeof err.response?.data?.error === 'string'
+    ? err.response.data.error
+    : fallback
+}
 
 export default function SetupPage() {
   const navigate = useNavigate()
@@ -19,18 +27,42 @@ export default function SetupPage() {
     setLoading(true)
     setError(null)
     try {
-      const { data } = await client.post('/sources', {
+      const response = await client.post('/sources', {
         name: name.trim(),
         type: 'm3u',
         m3u_url: m3uUrl.trim(),
         epg_url: epgUrl.trim() || undefined,
       })
-      await client.post(`/sources/${data.id}/sync`)
+      const { data } = response
+      const isNewSource = response.status === 201
+
+      if (data.token) {
+        useAuthStore.getState().setToken(data.token)
+      }
+
+      try {
+        await client.post(`/sources/${data.id}/sync`)
+      } catch (syncErr) {
+        if (!isNewSource) {
+          // Pre-existing account/source — a sync hiccup on login shouldn't
+          // block entry. The user can retry from Settings.
+          navigate('/live')
+          return
+        }
+        // Newly created source whose validity is unproven — don't keep a
+        // non-functional playlist around, and don't leave the user "signed
+        // in" to an account whose only source doesn't work.
+        await client.delete(`/sources/${data.id}`).catch(() => {})
+        if (data.token) {
+          useAuthStore.getState().clearToken()
+        }
+        setError(extractErrorMessage(syncErr, 'Could not load that playlist. Please check the URL and try again.'))
+        return
+      }
+
       navigate('/live')
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to add source. Please check the URL.'
-      setError(message)
+      setError(extractErrorMessage(err, 'Failed to add source. Please check the URL.'))
     } finally {
       setLoading(false)
     }
@@ -44,7 +76,9 @@ export default function SetupPage() {
             <Tv size={32} className="text-accent" />
           </div>
           <h1 className="text-2xl font-semibold text-white">IPTV Player</h1>
-          <p className="text-muted mt-1 text-sm">Add your playlist to get started</p>
+          <p className="text-muted mt-1 text-sm">
+            Enter your IPTV credentials to sign in or create your account
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">

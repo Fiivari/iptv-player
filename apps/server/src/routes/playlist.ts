@@ -1,12 +1,17 @@
 import { Router } from 'express'
 import { getDb } from '../db/schema'
 import { fetchAndParseM3u } from '../services/m3uParser'
+import { requireProfile } from '../middleware/identity'
+import { hashCredentials, resolveOrCreateProfile, attachSourceToProfile, issueDeviceToken } from '../services/identity'
+import { encrypt, decrypt, redact } from '../services/crypto'
 
 const router = Router()
 
-router.get('/sources', (_req, res) => {
-  const sources = getDb().prepare('SELECT * FROM sources ORDER BY created_at DESC').all()
-  res.json(sources)
+router.get('/sources', requireProfile, (req, res) => {
+  const sources = getDb()
+    .prepare('SELECT * FROM sources WHERE profile_id = ? ORDER BY created_at DESC')
+    .all(req.profileId)
+  res.json(sources.map((s) => redact(s as Record<string, unknown>)))
 })
 
 router.post('/sources', (req, res) => {
@@ -24,31 +29,61 @@ router.post('/sources', (req, res) => {
     res.status(400).json({ error: 'name and type are required' })
     return
   }
+  if (type === 'm3u' && !m3u_url) {
+    res.status(400).json({ error: 'm3u_url is required for type m3u' })
+    return
+  }
+  if (type === 'xtream' && (!xtream_host || !xtream_user || !xtream_pass)) {
+    res.status(400).json({ error: 'xtream_host, xtream_user, xtream_pass are required for type xtream' })
+    return
+  }
 
-  const result = getDb()
-    .prepare(
-      `INSERT INTO sources (name, type, m3u_url, xtream_host, xtream_user, xtream_pass, epg_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(name, type, m3u_url ?? null, xtream_host ?? null, xtream_user ?? null, xtream_pass ?? null, epg_url ?? null)
+  const credentialHash = hashCredentials({ m3u_url, xtream_host, xtream_user, xtream_pass })
+  const sourceFields = {
+    name,
+    type,
+    m3u_url_encrypted: m3u_url ? encrypt(m3u_url) : null,
+    xtream_host: xtream_host ?? null,
+    xtream_user: xtream_user ?? null,
+    xtream_pass_encrypted: xtream_pass ? encrypt(xtream_pass) : null,
+    epg_url: epg_url ?? null,
+  }
 
-  const source = getDb()
-    .prepare('SELECT * FROM sources WHERE id = ?')
-    .get(result.lastInsertRowid)
+  try {
+    if (req.profileId) {
+      // Device already holds a valid token — attach this new source to that profile
+      // (or, if these exact credentials were already attached, return that existing one).
+      const { sourceId, isNew } = attachSourceToProfile(req.profileId, credentialHash, sourceFields)
+      const source = getDb().prepare('SELECT * FROM sources WHERE id = ?').get(sourceId)
+      res.status(isNew ? 201 : 200).json({ ...redact(source as Record<string, unknown>), token: null })
+      return
+    }
 
-  res.status(201).json(source)
+    // No token presented — resolve to an existing profile via credential hash, or create one.
+    const { sourceId, isNewProfile, profileId } = resolveOrCreateProfile(credentialHash, sourceFields)
+    const token = issueDeviceToken(profileId)
+    const source = getDb().prepare('SELECT * FROM sources WHERE id = ?').get(sourceId)
+    res.status(isNewProfile ? 201 : 200).json({ ...redact(source as Record<string, unknown>), token })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      res.status(409).json({ error: 'These credentials are already attached to a different account' })
+      return
+    }
+    throw err
+  }
 })
 
-router.delete('/sources/:id', (req, res) => {
-  getDb().prepare('DELETE FROM sources WHERE id = ?').run(req.params.id)
+router.delete('/sources/:id', requireProfile, (req, res) => {
+  getDb().prepare('DELETE FROM sources WHERE id = ? AND profile_id = ?').run(req.params.id, req.profileId)
   res.status(204).end()
 })
 
-router.post('/sources/:id/sync', async (req, res) => {
+router.post('/sources/:id/sync', requireProfile, async (req, res) => {
   const id = Number(req.params.id)
-  const source = getDb().prepare('SELECT * FROM sources WHERE id = ?').get(id) as
-    | { m3u_url?: string; type: string }
-    | undefined
+  const source = getDb()
+    .prepare('SELECT * FROM sources WHERE id = ? AND profile_id = ?')
+    .get(id, req.profileId) as { m3u_url?: string; type: string } | undefined
 
   if (!source) {
     res.status(404).json({ error: 'Source not found' })
@@ -57,7 +92,8 @@ router.post('/sources/:id/sync', async (req, res) => {
 
   try {
     if (source.type === 'm3u' && source.m3u_url) {
-      const count = await fetchAndParseM3u(id, source.m3u_url)
+      const decryptedUrl = decrypt(source.m3u_url)
+      const count = await fetchAndParseM3u(id, decryptedUrl)
       res.json({ synced: count })
     } else {
       res.status(400).json({ error: 'Unsupported source type for sync' })
@@ -74,11 +110,11 @@ router.post('/sources/:id/sync', async (req, res) => {
   }
 })
 
-router.get('/sources/:id/status', (req, res) => {
+router.get('/sources/:id/status', requireProfile, (req, res) => {
   const db = getDb()
-  const source = db.prepare('SELECT * FROM sources WHERE id = ?').get(req.params.id) as
-    | { last_synced?: number }
-    | undefined
+  const source = db
+    .prepare('SELECT * FROM sources WHERE id = ? AND profile_id = ?')
+    .get(req.params.id, req.profileId) as { last_synced?: number } | undefined
 
   if (!source) {
     res.status(404).json({ error: 'Not found' })
@@ -89,7 +125,7 @@ router.get('/sources/:id/status', (req, res) => {
     .prepare('SELECT COUNT(*) as count FROM channels WHERE source_id = ?')
     .get(req.params.id) as { count: number }
 
-  res.json({ ...source, channel_count: count })
+  res.json({ ...redact(source as Record<string, unknown>), channel_count: count })
 })
 
 export default router

@@ -9,8 +9,12 @@ export function proxyChannelStream(req: Request, res: Response): void {
   const db = getDb()
 
   const channel = db
-    .prepare('SELECT stream_url FROM channels WHERE id = ?')
-    .get(channelId) as { stream_url: string } | undefined
+    .prepare(
+      `SELECT channels.stream_url FROM channels
+       JOIN sources ON sources.id = channels.source_id
+       WHERE channels.id = ? AND sources.profile_id = ?`,
+    )
+    .get(channelId, req.profileId) as { stream_url: string } | undefined
 
   if (!channel) {
     res.status(404).json({ error: 'Channel not found' })
@@ -18,6 +22,30 @@ export function proxyChannelStream(req: Request, res: Response): void {
   }
 
   proxyStream(channel.stream_url, req, res)
+}
+
+export function proxySegment(req: Request, res: Response): void {
+  const encoded = req.query.url
+
+  if (typeof encoded !== 'string' || encoded.length === 0) {
+    res.status(400).json({ error: 'Missing url parameter' })
+    return
+  }
+
+  let upstreamUrl: string
+  try {
+    upstreamUrl = Buffer.from(encoded, 'base64url').toString('utf8')
+    new URL(upstreamUrl) // throws on garbage
+  } catch {
+    res.status(400).json({ error: 'Invalid url parameter' })
+    return
+  }
+
+  proxyStream(upstreamUrl, req, res)
+}
+
+function toSegmentProxyUrl(absoluteUrl: string): string {
+  return `/proxy/segment?url=${Buffer.from(absoluteUrl, 'utf8').toString('base64url')}`
 }
 
 function proxyStream(upstreamUrl: string, req: Request, res: Response, redirects = 0): void {
@@ -92,9 +120,10 @@ function proxyStream(upstreamUrl: string, req: Request, res: Response, redirects
         upstream.on('end', () => {
           if (res.writableEnded) return
           const base = upstreamUrl.substring(0, upstreamUrl.lastIndexOf('/') + 1)
-          const rewritten = body.replace(/^(?!#)(\S.+)$/gm, (line) =>
-            line.startsWith('http') ? line : base + line,
-          )
+          const rewritten = body.replace(/^(?!#)(\S.+)$/gm, (line) => {
+            const absolute = line.startsWith('http') ? line : base + line
+            return toSegmentProxyUrl(absolute)
+          })
           res.end(rewritten)
         })
         upstream.on('error', () => { if (!res.writableEnded) res.end() })
