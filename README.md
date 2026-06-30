@@ -13,6 +13,15 @@ A browser-based IPTV player. Paste an M3U playlist URL to browse and stream Live
 pnpm install
 ```
 
+Create `apps/server/.env` (gitignored, never commit it) with an encryption key for credentials at rest:
+
+```bash
+cd apps/server
+node -e "console.log('CREDENTIAL_ENCRYPTION_KEY=' + require('crypto').randomBytes(32).toString('hex'))" > .env
+```
+
+The server reads this via `dotenv` on startup (see `.env.example` for the full list of supported variables) and will refuse to encrypt/decrypt anything without it.
+
 ## Running locally
 
 Open **two terminals** from the project root.

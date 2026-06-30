@@ -27,7 +27,9 @@ export default function SettingsPage() {
   async function handleSync(id: number) {
     setSyncing(id)
     try {
-      await client.post(`/sources/${id}/sync`)
+      // See SetupPage's note — a real provider's full catalog can take
+      // longer to fetch + parse than client.ts's default 30s timeout.
+      await client.post(`/sources/${id}/sync`, undefined, { timeout: 150_000 })
     } finally {
       setSyncing(null)
     }

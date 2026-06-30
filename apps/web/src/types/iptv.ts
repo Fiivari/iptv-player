@@ -32,6 +32,7 @@ export interface Vod {
   rating?: string
   year?: number
   plot?: string
+  duration?: number // seconds; null until Xtream lazy backfill, permanently absent for m3u-derived rows
 }
 
 export interface Series {

@@ -1,8 +1,13 @@
+// Must be the first import — loads .env into process.env before any other
+// module (e.g. db/schema.ts, which reads DB_PATH at import time) runs.
+import 'dotenv/config'
 import express from 'express'
 import cors from 'cors'
 import { getDb } from './db/schema'
 import playlistRouter from './routes/playlist'
 import channelsRouter from './routes/channels'
+import vodRouter from './routes/vod'
+import seriesRouter from './routes/series'
 import proxyRouter from './routes/proxy'
 import { attachProfileIfPresent } from './middleware/identity'
 
@@ -25,6 +30,8 @@ getDb()
 
 app.use('/api', playlistRouter)
 app.use('/api', channelsRouter)
+app.use('/api', vodRouter)
+app.use('/api', seriesRouter)
 app.use('/proxy', proxyRouter)
 
 app.get('/health', (_req, res) => res.json({ ok: true }))

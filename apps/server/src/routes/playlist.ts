@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { getDb } from '../db/schema'
 import { fetchAndParseM3u } from '../services/m3uParser'
+import { syncXtreamLive, syncXtreamVod, syncXtreamSeries } from '../services/xtreamClient'
 import { requireProfile } from '../middleware/identity'
 import { hashCredentials, resolveOrCreateProfile, attachSourceToProfile, issueDeviceToken } from '../services/identity'
 import { encrypt, decrypt, redact } from '../services/crypto'
@@ -83,7 +84,9 @@ router.post('/sources/:id/sync', requireProfile, async (req, res) => {
   const id = Number(req.params.id)
   const source = getDb()
     .prepare('SELECT * FROM sources WHERE id = ? AND profile_id = ?')
-    .get(id, req.profileId) as { m3u_url?: string; type: string } | undefined
+    .get(id, req.profileId) as
+    | { m3u_url?: string; type: string; xtream_host?: string; xtream_user?: string; xtream_pass?: string }
+    | undefined
 
   if (!source) {
     res.status(404).json({ error: 'Source not found' })
@@ -95,6 +98,28 @@ router.post('/sources/:id/sync', requireProfile, async (req, res) => {
       const decryptedUrl = decrypt(source.m3u_url)
       const count = await fetchAndParseM3u(id, decryptedUrl)
       res.json({ synced: count })
+    } else if (source.type === 'xtream' && source.xtream_host && source.xtream_user && source.xtream_pass) {
+      const creds = { host: source.xtream_host, user: source.xtream_user, pass: decrypt(source.xtream_pass) }
+      // allSettled, not all — each sync is independently transactional, so a
+      // panel that e.g. doesn't support get_series shouldn't discard the two
+      // syncs that already succeeded and committed.
+      const [liveResult, vodResult, seriesResult] = await Promise.allSettled([
+        syncXtreamLive(id, creds),
+        syncXtreamVod(id, creds),
+        syncXtreamSeries(id, creds),
+      ])
+
+      const channels = liveResult.status === 'fulfilled' ? liveResult.value : 0
+      const vod = vodResult.status === 'fulfilled' ? vodResult.value : 0
+      const series = seriesResult.status === 'fulfilled' ? seriesResult.value : 0
+      const errors = [
+        liveResult.status === 'rejected' ? `live: ${liveResult.reason}` : null,
+        vodResult.status === 'rejected' ? `vod: ${vodResult.reason}` : null,
+        seriesResult.status === 'rejected' ? `series: ${seriesResult.reason}` : null,
+      ].filter((e): e is string => e !== null)
+
+      getDb().prepare('UPDATE sources SET last_synced = unixepoch() WHERE id = ?').run(id)
+      res.json({ synced: channels + vod + series, channels, vod, series, ...(errors.length ? { errors } : {}) })
     } else {
       res.status(400).json({ error: 'Unsupported source type for sync' })
     }

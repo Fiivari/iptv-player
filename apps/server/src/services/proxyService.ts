@@ -24,6 +24,48 @@ export function proxyChannelStream(req: Request, res: Response): void {
   proxyStream(channel.stream_url, req, res)
 }
 
+export function proxyVodStream(req: Request, res: Response): void {
+  const vodId = Number(req.params.id)
+  const db = getDb()
+
+  const item = db
+    .prepare(
+      `SELECT vod.stream_url FROM vod
+       JOIN sources ON sources.id = vod.source_id
+       WHERE vod.id = ? AND sources.profile_id = ?`,
+    )
+    .get(vodId, req.profileId) as { stream_url: string } | undefined
+
+  if (!item) {
+    res.status(404).json({ error: 'Movie not found' })
+    return
+  }
+
+  proxyStream(item.stream_url, req, res)
+}
+
+export function proxyEpisodeStream(req: Request, res: Response): void {
+  const episodeId = Number(req.params.id)
+  const db = getDb()
+
+  // Two-level join — episodes has no direct source_id of its own.
+  const item = db
+    .prepare(
+      `SELECT episodes.stream_url FROM episodes
+       JOIN series ON series.id = episodes.series_id
+       JOIN sources ON sources.id = series.source_id
+       WHERE episodes.id = ? AND sources.profile_id = ?`,
+    )
+    .get(episodeId, req.profileId) as { stream_url: string } | undefined
+
+  if (!item) {
+    res.status(404).json({ error: 'Episode not found' })
+    return
+  }
+
+  proxyStream(item.stream_url, req, res)
+}
+
 export function proxySegment(req: Request, res: Response): void {
   const encoded = req.query.url
 
@@ -92,10 +134,16 @@ function proxyStream(upstreamUrl: string, req: Request, res: Response, redirects
       }
 
       const contentType = (upstream.headers['content-type'] as string | undefined) ?? ''
-      const isManifest =
-        contentType.includes('mpegurl') ||
-        contentType.includes('x-mpegURL') ||
-        upstreamUrl.includes('.m3u8')
+      // The .m3u8 URL extension is only a fallback signal, used when upstream
+      // gives no content-type at all — it must never override an actual
+      // content-type that says otherwise. Some providers ignore the
+      // requested .m3u8 extension and serve a raw video/mp2t (MPEG-TS) feed
+      // regardless; trusting the URL there would buffer that binary stream
+      // into a JS string and run the manifest-rewrite regex on it, corrupting
+      // it before it ever reaches the player.
+      const isManifest = contentType
+        ? contentType.includes('mpegurl') || contentType.includes('x-mpegURL')
+        : upstreamUrl.includes('.m3u8')
 
       res.setHeader('Access-Control-Allow-Origin', '*')
       res.setHeader('Content-Type', contentType || 'application/octet-stream')

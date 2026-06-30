@@ -108,6 +108,17 @@ function migrate(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_channels_group  ON channels(group_title);
     CREATE INDEX IF NOT EXISTS idx_vod_source      ON vod(source_id);
     CREATE INDEX IF NOT EXISTS idx_series_source   ON series(source_id);
+
+    CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id);
+    -- ext_id is NULL for every M3U-derived vod/series row (M3U has no stable
+    -- upstream id), and SQLite treats each NULL as distinct in a unique index —
+    -- so these two are true no-ops for M3U rows and only constrain Xtream-derived
+    -- rows, where they back the sync upsert (ON CONFLICT(source_id, ext_id)).
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_vod_source_ext ON vod(source_id, ext_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_series_source_ext ON series(source_id, ext_id);
+    -- Natural key for an episode within a series, for both M3U- and Xtream-derived
+    -- rows alike — avoids needing an ext_id column on episodes.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_episodes_series_season_ep ON episodes(series_id, season, episode);
   `)
 
   // One-time reshape: favorites/watch_history were unused (no routes, no frontend),
@@ -149,4 +160,6 @@ function migrate(db: Database.Database) {
   addColumnIfMissing(db, 'sources', 'credential_hash TEXT')
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_credential_hash ON sources(credential_hash)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_sources_profile ON sources(profile_id)')
+
+  addColumnIfMissing(db, 'vod', 'duration INTEGER')
 }

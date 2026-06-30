@@ -5,6 +5,10 @@ import { useUiStore } from './store/uiStore'
 import SetupPage from './pages/SetupPage'
 import LivePage from './pages/LivePage'
 import SettingsPage from './pages/SettingsPage'
+import MoviesPage from './pages/MoviesPage'
+import MovieDetailPage from './pages/MovieDetailPage'
+import SeriesPage from './pages/SeriesPage'
+import SeriesDetailPage from './pages/SeriesDetailPage'
 import { getToken } from './api/deviceToken'
 
 function Layout({ children }: { children: React.ReactNode }) {
@@ -55,9 +59,17 @@ export default function App() {
         element={
           <ProtectedRoute>
             <Layout>
-              <div className="flex items-center justify-center h-full text-muted text-sm">
-                Movies — coming in Phase 4
-              </div>
+              <MoviesPage />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/movies/:id"
+        element={
+          <ProtectedRoute>
+            <Layout>
+              <MovieDetailPage />
             </Layout>
           </ProtectedRoute>
         }
@@ -67,9 +79,17 @@ export default function App() {
         element={
           <ProtectedRoute>
             <Layout>
-              <div className="flex items-center justify-center h-full text-muted text-sm">
-                Series — coming in Phase 4
-              </div>
+              <SeriesPage />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/series/:id"
+        element={
+          <ProtectedRoute>
+            <Layout>
+              <SeriesDetailPage />
             </Layout>
           </ProtectedRoute>
         }
